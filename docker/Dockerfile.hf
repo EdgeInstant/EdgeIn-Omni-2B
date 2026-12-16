@@ -1,0 +1,10 @@
+FROM vllm/vllm-openai:v0.24.0
+
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 HF_HUB_OFFLINE=1
+RUN python3 -m pip install --break-system-packages soundfile==0.14.0 \
+    && python3 -c 'import torch, torchvision, transformers, soundfile; assert transformers.__version__ == "5.12.1"'
+
+WORKDIR /app
+COPY scripts/smoke_release.py ./scripts/smoke_release.py
+ENTRYPOINT ["python3", "/app/scripts/smoke_release.py", "--transformers-only"]
+CMD ["/model", "--receipt", "/tmp/edgeinstant-smoke.json"]

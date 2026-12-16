@@ -1,0 +1,16 @@
+/runs/
+/build/
+/data/
+/.worktrees/
+/EdgeIn-Omni-2B*/
+.venv/
+__pycache__/
+*.egg-info/
+*.py[cod]
+*.safetensors
+*.onnx
+*.gguf
+*.wav
+*.log
+*.pid
+*.out.md

@@ -1,0 +1,15 @@
+FROM vllm/vllm-openai:v0.24.0
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 VLLM_PLUGINS=edgeinstant
+WORKDIR /app
+COPY pyproject.toml README.md LICENSE NOTICE ./
+COPY edgeinstant/hf ./edgeinstant/hf
+COPY edgeinstant/vllm_plugin ./edgeinstant/vllm_plugin
+ARG PIP_INDEX_URL
+# The base image has no audio readers. --no-deps keeps its own torch, transformers and vLLM.
+RUN python3 -m pip install soundfile==0.13.1 av==17.1.0 scipy==1.18.0 \
+    && python3 -m pip install --no-build-isolation --no-deps . \
+    && python3 -c 'import av, scipy.signal, soundfile, transformers, vllm; assert transformers.__version__ == "5.12.1"; assert vllm.__version__ == "0.24.0"' \
+    && ffmpeg -version > /dev/null && ffprobe -version > /dev/null
+EXPOSE 8000
+ENTRYPOINT ["python3", "-m", "edgeinstant.vllm_plugin.serve"]
+CMD ["/model", "--host", "0.0.0.0", "--port", "8000"]

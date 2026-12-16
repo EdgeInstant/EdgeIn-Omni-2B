@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title data-label="title">EdgeInstant</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>EdgeInstant</h1>
+      <p id="status" role="status" data-label="offline"></p>
+      <select id="language" data-label="language">
+        <option lang="en" value="en">English</option>
+        <option lang="zh-CN" value="zh-CN">中文</option>
+      </select>
+    </header>
+    <section class="controls" data-label="devices">
+      <button id="connect" data-label="connect"></button>
+      <label><input id="clock" type="checkbox"><span data-label="clock"></span></label>
+      <button id="mic" data-label="micOn" disabled></button>
+      <button id="camera" data-label="cameraOn" disabled></button>
+      <button id="snapshot" data-label="snapshot" hidden></button>
+    </section>
+    <video id="cameraView" autoplay muted playsinline hidden></video>
+    <section id="conversation" data-label="captions" aria-live="polite">
+      <p class="empty" data-label="empty"></p>
+    </section>
+    <form id="form">
+      <label class="attach"><span data-label="attach"></span><input type="file" id="image" accept="image/png,image/jpeg,image/webp" disabled></label>
+      <img id="preview" data-label="preview" hidden>
+      <button id="sendImage" type="button" data-label="sendImage" hidden></button>
+      <button id="remove" type="button" data-label="remove" hidden></button>
+      <textarea id="text" rows="2" maxlength="4000" data-label="type" disabled></textarea>
+      <button id="send" data-label="send" disabled></button>
+      <button id="stop" type="button" data-label="stop" disabled></button>
+    </form>
+  </main>
+</body>
+</html>

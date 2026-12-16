@@ -1,0 +1,12 @@
+FROM vllm/vllm-openai:v0.24.0
+
+WORKDIR /app
+COPY pyproject.toml README.md LICENSE NOTICE ./
+COPY edgeinstant ./edgeinstant
+ARG PIP_INDEX_URL
+RUN python3 -m pip install --no-cache-dir --no-build-isolation ".[server]" \
+    && edgeinstant-server --help > /dev/null
+
+ENV HF_HUB_OFFLINE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+EXPOSE 18611
+ENTRYPOINT ["edgeinstant-server", "--host", "0.0.0.0", "--bundle", "/model"]

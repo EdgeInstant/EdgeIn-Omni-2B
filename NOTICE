@@ -1,0 +1,23 @@
+Copyright 2026 the EdgeInstant team.
+
+The Thinker contains modifications to Qwen3.5-2B (language model and vision encoder)
+and the Qwen3-ASR audio encoder (acoustic weights adapted for audio input).
+Both upstream works are from the Qwen team at Alibaba Cloud and are available
+under the Apache License, Version 2.0.
+
+https://huggingface.co/Qwen/Qwen3.5-2B
+https://github.com/QwenLM/Qwen3-ASR
+
+The inference code uses Qwen model implementations from Hugging Face
+Transformers, including the Qwen3-Omni audio encoder implementation.
+
+The speech package adds the EdgeInstant Talker, state and turn-taking heads
+and a decoder adapted from the Qwen3-TTS 12 Hz speech tokenizer. The decoder
+also uses Qwen3-Omni Code2Wav building blocks and the Talker uses the Qwen3
+backbone implementation from Transformers.
+
+https://github.com/QwenLM/Qwen3-TTS
+https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base
+https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base
+
+The EdgeInstant model weights are licensed under CC BY-NC-SA 4.0.
