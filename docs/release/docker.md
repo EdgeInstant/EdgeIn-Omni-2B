@@ -8,25 +8,19 @@ With Docker and NVIDIA Container Toolkit installed, put the local model in
 ```sh
 docker build -f docker/Dockerfile.duplex -t edgeinstant-duplex . && \
   docker run --rm --gpus device=0 -p 127.0.0.1:18611:18611 \
-    -v "$PWD/EdgeIn-Omni-2B:/model:ro" edgeinstant-duplex
+    -v edgeinstant-kernels:/kernels -v "$PWD/EdgeIn-Omni-2B:/model:ro" edgeinstant-duplex
 ```
 
 When [the readiness check](http://127.0.0.1:18611/readyz) returns 200, open
 [the voice demo](http://127.0.0.1:18611). The image includes the Python runtime. Model weights stay on the host.
 
-For a smaller download and less GPU memory, use `EdgeIn-Omni-2B-INT8`.
+The first run compiles the CUDA kernels, which takes about two minutes. The `edgeinstant-kernels` volume keeps them for the next run.
 
-For INT8, run the same image with the INT8 model directory. The first run
-compiles the kernels with `nvcc`, which takes about two minutes. The cache volume
-below keeps them for the next run. In this image, set
-`CPLUS_INCLUDE_PATH=/usr/local/lib/python3.12/dist-packages/nvidia/cu13/include`
-so the C++ compiler can find `cusparse.h` and the other CUDA headers installed by pip.
+For a smaller download and less GPU memory, use `EdgeIn-Omni-2B-INT8` with the same image:
 
 ```sh
 docker run --rm --gpus device=0 -p 127.0.0.1:18611:18611 \
-  -e CPLUS_INCLUDE_PATH=/usr/local/lib/python3.12/dist-packages/nvidia/cu13/include \
-  -e EDGEINSTANT_KERNEL_DIR=/kernels -v edgeinstant-kernels:/kernels \
-  -v "$PWD/EdgeIn-Omni-2B-INT8:/model:ro" edgeinstant-duplex
+  -v edgeinstant-kernels:/kernels -v "$PWD/EdgeIn-Omni-2B-INT8:/model:ro" edgeinstant-duplex
 ```
 
 ## Local Transformers checks

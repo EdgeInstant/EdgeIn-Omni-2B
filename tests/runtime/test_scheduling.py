@@ -90,6 +90,7 @@ class SchedulingTests(unittest.TestCase):
                 self.subTest(available=available),
                 patch("torch.cuda.is_available", return_value=available),
                 patch.object(loader, "load_release", side_effect=StopIteration) as release, patch.object(loader, "check_package"),
+                patch.object(loader, "bf16_kernels", return_value=None),
                 warnings.catch_warnings(record=True) as caught,
             ):
                 warnings.simplefilter("always")
@@ -110,6 +111,149 @@ class SchedulingTests(unittest.TestCase):
             probe.assert_not_called()
             self.assertEqual(steps, ["Loading the model on cpu"])
             self.assertEqual(release.call_args.kwargs["device"], "cpu")
+
+    def test_plain_projections_fuse_without_changing_their_results(self):
+        import torch
+        from edgeinstant.runtime._cuda_linear import FusedProjection
+
+        for bias in (False, True):
+            layers = [torch.nn.Linear(1024, width, bias=bias) for width in (300, 500, 400)]
+            x = torch.randn(2, 1024)
+            expected = [layer(x) for layer in layers]
+            fused = FusedProjection(layers)
+            self.assertEqual(len(fused.parts), 1)
+            torch.testing.assert_close(fused(x), torch.cat(expected, dim=-1))
+            for layer, value in zip(layers, expected):
+                torch.testing.assert_close(layer(x), value)
+                self.assertEqual(layer.weight.untyped_storage().data_ptr(), fused.parts[0].weight.untyped_storage().data_ptr())
+
+    def test_joined_projections_are_reused_without_a_copy(self):
+        import torch
+        from edgeinstant.runtime._cuda_linear import FusedProjection
+
+        layers = [torch.nn.Linear(8, width, bias=False) for width in (3, 5, 2)]
+        x = torch.randn(1, 8)
+        expected = torch.cat([layer(x) for layer in layers], dim=-1)
+        joined = FusedProjection(layers, "cpu").parts[0].weight
+        again = FusedProjection(layers).parts[0].weight
+        self.assertEqual(joined.data_ptr(), again.data_ptr())
+        self.assertEqual(again.shape, (10, 8))
+        torch.testing.assert_close(torch.nn.functional.linear(x, again), expected)
+
+    def test_half_stored_layer_computes_in_float32(self):
+        import torch
+        from edgeinstant.runtime._cuda_linear import HalfStoredLinear
+
+        layer = torch.nn.Linear(16, 4)
+        half = HalfStoredLinear(layer)
+        x = torch.randn(3, 16)
+        self.assertEqual({p.dtype for p in half.parameters()}, {torch.float32})
+        self.assertEqual(half.stored.dtype, torch.bfloat16)
+        self.assertEqual(half(x).dtype, torch.float32)
+        torch.testing.assert_close(half(x), layer(x), atol=.05, rtol=.05)
+
+    def test_grouped_attention_matches_the_stock_kernel_in_any_block_size(self):
+        import torch
+        from edgeinstant.runtime import _cuda_decoder
+
+        q = torch.randn(8, 40, 16).bfloat16()
+        k, v = torch.randn(2, 2, 90, 16).bfloat16().unbind(0)
+        mask = torch.ones((40, 90), dtype=torch.bool).tril(50)
+        repeat = lambda x: x.float().repeat_interleave(4, dim=0)
+        expected = torch.nn.functional.scaled_dot_product_attention(q.float(), repeat(k), repeat(v), mask)
+        for cells in (2**20, 90 * 7, 1):
+            with patch.object(_cuda_decoder, "ATTENTION_CELLS", cells):
+                torch.testing.assert_close(_cuda_decoder.grouped_attention(q, k, v, mask, 16 ** -.5).float(), expected,
+                                           atol=.02, rtol=.02)
+
+    def test_the_cache_grows_in_steps_and_keeps_its_rows(self):
+        from edgeinstant.runtime import _cuda_cache
+
+        with patch.object(_cuda_cache, "KV_STEP", 4):
+            arena = _cuda_cache.KVArena(1, 1, 4, 2, "cpu", limit=10)
+            arena.keys.fill_(3)
+            arena.values.fill_(5)
+            self.assertIs(arena.writable(3, 4), arena)
+            grown = arena.writable(4, 5)
+            self.assertEqual(grown.keys.shape[2], 8)
+            # The last step stops at the decoder's capacity: the kernels size their workspace by it.
+            self.assertEqual(grown.writable(8, 9).keys.shape[2], 10)
+            self.assertEqual((grown.keys[:, :, :4].unique().tolist(), grown.values[:, :, :4].unique().tolist()), ([3], [5]))
+
+    def test_an_empty_snapshot_holds_no_cache(self):
+        import gc
+        import weakref
+        import torch
+        from edgeinstant.runtime._cuda_cache import HybridCache
+
+        cfg = SimpleNamespace(linear_key_head_dim=2, linear_num_key_heads=1, linear_value_head_dim=2, head_dim=2,
+                              linear_num_value_heads=1, layer_types=["a", "b"], num_key_value_heads=1, linear_conv_kernel_dim=2)
+        cache = HybridCache(cfg, 1, 8, "cpu")
+        empty, first = cache.snapshot("me", 0, 0), weakref.ref(cache.kv)
+        cache.kv.keys.zero_()
+        kept = cache.snapshot("me", 4, 4)
+        cache.restore(empty)
+        cache.kv = cache.kv.writable(0, 2)  # A new branch must not write over what the longer snapshot keeps.
+        self.assertIsNot(cache.kv, kept.kv)
+        cache.kv.keys.fill_(1)
+        self.assertEqual(kept.kv.keys.sum().item(), 0)
+        del kept
+        gc.collect()
+        self.assertIsNone(first())
+
+    def test_a_long_input_is_read_in_blocks_that_cover_it_once(self):
+        import torch
+        from edgeinstant.runtime import quantized
+
+        calls = []
+
+        class Decoder:
+            def append(self, rows, kv, cache, start, cursor, positions, requested=()):
+                calls.append((rows[:, 0].tolist(), start, cursor, None if positions is None else positions[0, 0].tolist(), requested))
+                return rows, {}
+
+        backend = object.__new__(quantized.CudaBackend)
+        backend._decoder, backend._device, backend._length, backend._rotary_cursor = Decoder(), "cpu", 5, 7
+        kv = SimpleNamespace(writable=lambda length, end: kv)
+        backend._cache = SimpleNamespace(kv=kv)
+        backend.model = SimpleNamespace(get_output_embeddings=lambda: lambda x: x)
+        rows = torch.arange(10.)[None, :, None]
+        with patch.object(quantized, "PREFILL_ROWS", 4):
+            step = backend._forward_append(rows, None, set(), True, False, False)
+            self.assertEqual([call[:3] for call in calls], [([0, 1, 2, 3], 5, 7), ([4, 5, 6, 7], 9, 11), ([8, 9], 13, 15)])
+            self.assertEqual(step.logits.item(), 9)
+            calls.clear()
+            backend._forward_append(rows, torch.arange(10).expand(3, 1, -1), {8}, True, False, False)
+            self.assertEqual([call[3] for call in calls], [[0, 1, 2, 3], [4, 5, 6, 7], [8, 9]])
+            self.assertEqual([call[4] for call in calls], [(), (), {8}])
+            calls.clear()
+            backend._forward_append(rows, None, set(), False, True, False)
+            self.assertEqual(len(calls), 1)
+
+    def test_state_graphs_are_warmed_largest_first(self):
+        executor, seen = AcousticExecutor(ModelExecutor(), lambda batch: seen.append(len(batch)) or [None] * len(batch),
+                                          sizes=(1, 2, 4)), []
+        executor.warmup("window", (0,))
+        self.assertEqual(seen, [4, 2, 1])
+
+    def test_bf16_uses_the_cuda_kernels_and_says_so_when_it_cannot(self):
+        import warnings
+        import torch
+        from edgeinstant.runtime import _cuda_kernels, loader
+
+        with patch.object(_cuda_kernels, "load_kernels", return_value="kernels") as compiled:
+            self.assertEqual(loader.bf16_kernels("cuda:0", torch.bfloat16, "cache"), "kernels")
+            compiled.assert_called_once_with(torch.device("cuda:0"), "cache")
+            self.assertIsNone(loader.bf16_kernels("cpu", torch.bfloat16))
+            self.assertIsNone(loader.bf16_kernels("cuda:0", torch.float32))
+            compiled.assert_called_once()
+        with (
+            patch.object(_cuda_kernels, "load_kernels", side_effect=RuntimeError("build failed:\nnvcc not found")),
+            warnings.catch_warnings(record=True) as caught,
+        ):
+            warnings.simplefilter("always")
+            self.assertIsNone(loader.bf16_kernels("cuda:0", torch.bfloat16))
+        self.assertIn("nvcc not found", str(caught[0].message))
 
     def test_allocator_settings_fall_back_to_the_pre_2_9_entry_point(self):
         import torch

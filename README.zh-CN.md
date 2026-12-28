@@ -66,10 +66,10 @@ EdgeIn-Omni-2B 是边缘瞬智开源的端侧全模态、全双工基座模型�
 
 | 模型 | 用途 | 大小 | 显存 | 下载 |
 |:--|:--|--:|--:|:--|
-| **EdgeIn-Omni-2B** | 全部功能，支持 Transformers 和 vLLM | 6.9 GB | 7.5 GB | [Hugging Face](https://huggingface.co/EdgeInstant/EdgeIn-Omni-2B) · [ModelScope](https://modelscope.cn/models/EdgeInstant/EdgeIn-Omni-2B) |
-| **EdgeIn-Omni-2B-INT8** | 语音对话，显存占用更低，使用自带运行时加载 | 3.5 GB | 5.7 GB | [Hugging Face](https://huggingface.co/EdgeInstant/EdgeIn-Omni-2B-INT8) · [ModelScope](https://modelscope.cn/models/EdgeInstant/EdgeIn-Omni-2B-INT8) |
+| **EdgeIn-Omni-2B** | 全部功能，支持 Transformers 和 vLLM | 6.9 GB | 7.1 GB | [Hugging Face](https://huggingface.co/EdgeInstant/EdgeIn-Omni-2B) · [ModelScope](https://modelscope.cn/models/EdgeInstant/EdgeIn-Omni-2B) |
+| **EdgeIn-Omni-2B-INT8** | 语音对话，显存占用更低，使用自带运行时加载 | 3.5 GB | 5.1 GB | [Hugging Face](https://huggingface.co/EdgeInstant/EdgeIn-Omni-2B-INT8) · [ModelScope](https://modelscope.cn/models/EdgeInstant/EdgeIn-Omni-2B-INT8) |
 
-总参数 3.0B，其中语音生成部分 0.4B。INT8 版仅支持自带运行时，不支持 Transformers 和 vLLM。
+总参数 3.0B，其中语音生成部分 0.4B。显存为单路语音对话时的占用。开启摄像头长时间对话时，两个版本的峰值分别为 7.6 GB 和 5.8 GB。8 GB 显卡如果同时接显示器，建议使用 INT8 版。INT8 版仅支持自带运行时，不支持 Transformers 和 vLLM。
 
 ## 快速开始
 

@@ -169,7 +169,7 @@ def main(argv=None):
         print(f"[{monotonic() - started:5.1f} s] {text}", file=sys.stderr, flush=True)
 
     def load_runtime():
-        runtime = load(args.bundle, device, progress=say)
+        runtime = load(args.bundle, device, progress=say, sessions=args.channels)
         optimize_gc()
         say(f"Ready: {origin}")
         return runtime

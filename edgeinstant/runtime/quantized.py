@@ -20,7 +20,7 @@ from edgeinstant.hf.modeling_edgeinstant import EdgeInstantForConditionalGenerat
 from edgeinstant.hf.processing_edgeinstant import EdgeInstantProcessor
 
 from ._cuda_cache import HybridCache
-from ._cuda_decoder import CudaDecoder, SpeechBackbone
+from ._cuda_decoder import CudaDecoder, bind_speech_backbones
 from ._cuda_kernels import load_kernels
 from ._cuda_linear import GEMV_MIN_OUTPUTS, FOUR_BIT_GROUP_SIZE, LinearWorkspace, PackedEmbedding, PackedLinear
 from .cuda_execution import cuda_executor, routed
@@ -31,10 +31,12 @@ from .hf import TorchBackend
 
 # Bound the vocabulary projection scratch space for full-logit audit calls.
 LOGIT_ROWS_PER_BLOCK = 8
+# Read a long input, such as a pasted document, in blocks. Spoken turns and pictures are shorter than one block.
+PREFILL_ROWS = 1024
 
 
-class QuantizedBackend(TorchBackend):
-    """One conversation with 6 attention KV layers and 18 recurrent layers."""
+class CudaBackend(TorchBackend):
+    """One conversation with 6 attention KV layers and 18 recurrent layers, on BF16 or packed weights."""
 
     def __init__(self, model, executor, decoder):
         super().__init__(model, executor, decoder.device, decoder.capacity)
@@ -44,10 +46,18 @@ class QuantizedBackend(TorchBackend):
         )
 
     def _forward_append(self, embeddings, rotary, requested, last, all_logits, skip_logits):
-        self._cache.kv = self._cache.kv.writable(self.length)
+        rows = embeddings[0].to(device=self._device, dtype=torch.bfloat16)
+        self._cache.kv = self._cache.kv.writable(self.length, self.length + len(rows))
+        at = 0
+        if not all_logits and (last or not requested):  # Only the end of the input is read.
+            while len(rows) - at > PREFILL_ROWS:
+                stop = at + PREFILL_ROWS
+                self._decoder.append(rows[at:stop], self._cache.kv, self._cache, self.length + at, self._rotary_cursor + at,
+                                     None if rotary is None else rotary[..., at:stop])
+                at = stop
         hidden, captured = self._decoder.append(
-            embeddings[0].to(device=self._device, dtype=torch.bfloat16), self._cache.kv, self._cache,
-            self.length, self._rotary_cursor, rotary, requested,
+            rows[at:], self._cache.kv, self._cache, self.length + at, self._rotary_cursor + at,
+            None if rotary is None else rotary[..., at:], requested,
         )
         head = self.model.get_output_embeddings()
         if skip_logits:
@@ -177,7 +187,7 @@ def _bind_media_attention(model):
     visual.forward = routed(visual.forward)
 
 
-def _load_package(path, executor, max_length, kernel_cache, decision):
+def _load_package(path, executor, max_length, kernel_cache, decision, sessions=None):
     path = Path(path)
     device = executor.device
     if max_length is not None and max_length < 1:
@@ -213,19 +223,17 @@ def _load_package(path, executor, max_length, kernel_cache, decision):
                   fp32=(weights.state_head,), aliases=_shared_embeddings(weights.talker))
     _bind_media_attention(model)
     thinker = CudaDecoder(model.thinker.model.language_model, kernels, capacity=max_length, gated=True)
-    weights.talker.backbone = SpeechBackbone(weights.talker.backbone, kernels, config.talker_config["kv_capacity"])
-    rp = weights.talker.residual_predictor
-    rp.backbone = SpeechBackbone(rp.backbone, kernels, config.talker_config["residual_kv_capacity"])
+    bind_speech_backbones(weights.talker, kernels, config.talker_config)
     processor = EdgeInstantProcessor.from_pretrained(path, local_files_only=True)
     components = bind_components(path, model, processor, executor, weights, modules,
-                                 capture_graphs=True, decision=decision)
+                                 capture_graphs=True, decision=decision, sessions=sessions)
 
     def make_backend():
-        return QuantizedBackend(model, executor, thinker)
+        return CudaBackend(model, executor, thinker)
 
     return model, make_backend, processor, components
 
-def load_packed_bundle(path, *, device="cuda:0", max_length=None, kernel_cache=None, decision=None):
+def load_packed_bundle(path, *, device="cuda:0", max_length=None, kernel_cache=None, decision=None, sessions=None):
     """Read packed weights once for independent CUDA sessions."""
     executor = cuda_executor(device, route_model=False)
-    return executor.run("load_quantized", _load_package, path, executor, max_length, kernel_cache, decision)
+    return executor.run("load_quantized", _load_package, path, executor, max_length, kernel_cache, decision, sessions)

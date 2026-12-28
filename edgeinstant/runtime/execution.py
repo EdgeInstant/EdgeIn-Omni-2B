@@ -39,7 +39,8 @@ class AcousticExecutor:
         return self._read((features, playing, flags, since))
 
     def warmup(self, features, flags):
-        for size in self._sizes[1:]:
+        # Largest first: the graphs share one memory pool, and the smaller ones then fit in what the largest took.
+        for size in reversed(self._sizes):
             self._run([(features, False, flags, 0)] * size)
 
     def _read(self, inputs):

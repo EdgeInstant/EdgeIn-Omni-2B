@@ -98,24 +98,66 @@ class PackedEmbedding(nn.Module):
         return (q.float() * s[:, None]).to(self.weight.dtype).reshape(*ids.shape, self.embedding_dim)
 
 
-class FusedProjection(nn.Module):
-    """Concatenate compatible projections and let the originals share the packed storage."""
+class HalfStoredLinear(nn.Module):
+    """A float32 layer whose weight rests in BF16. The weight is a buffer, so the parameters still read as float32."""
 
-    def __init__(self, modules):
+    def __init__(self, linear):
         super().__init__()
+        self.register_buffer("stored", linear.weight.detach().to(torch.bfloat16))
+        self.bias = linear.bias
+        self.in_features, self.out_features = linear.in_features, linear.out_features
+
+    def forward(self, x):
+        return F.linear(x, self.stored.to(x.dtype), self.bias)
+
+
+def _joined_weight(modules):
+    """The plain weights as one matrix if they already lie next to each other in one storage, else None."""
+    first = modules[0].weight
+    end = first.data_ptr()
+    for module in modules:
+        weight = module.weight
+        if (weight.data_ptr() != end or not weight.is_contiguous()
+                or weight.untyped_storage().data_ptr() != first.untyped_storage().data_ptr()):
+            return None
+        end += weight.nbytes
+    rows = sum(module.out_features for module in modules)
+    return first.new_empty(0).set_(first.untyped_storage(), first.storage_offset(), (rows, first.shape[1]))
+
+
+class FusedProjection(nn.Module):
+    """Concatenate compatible projections, packed or plain, and let the originals share the storage.
+
+    `device` places plain weights joined on the host straight onto the GPU.
+    """
+
+    def __init__(self, modules, device=None):
+        super().__init__()
+        self._device = device
         groups = []
         for module in modules:
-            key = (module.bits, module.bias is None, module.weight.dtype)
+            key = (getattr(module, "bits", None), module.bias is None, module.weight.dtype)
             if not groups or groups[-1][0] != key:
                 groups.append((key, []))
             groups[-1][1].append(module)
         self.parts = nn.ModuleList(self._merge(group) for _, group in groups)
 
-    @staticmethod
-    def _merge(modules):
+    def _merge(self, modules):
         first = modules[0]
         if len(modules) == 1:
             return first
+        if isinstance(first, nn.Linear):
+            merged = nn.Linear(first.in_features, sum(module.out_features for module in modules),
+                               bias=first.bias is not None, device="meta")
+            if first.bias is None and (whole := _joined_weight(modules)) is not None:
+                merged.weight = nn.Parameter(whole, requires_grad=False)
+                return merged
+            for name in ("weight", "bias")[:1 + (first.bias is not None)]:
+                whole = torch.cat([getattr(module, name).detach() for module in modules]).to(self._device)
+                setattr(merged, name, nn.Parameter(whole, requires_grad=False))
+                for module, part in zip(modules, whole.split([module.out_features for module in modules]), strict=True):
+                    setattr(module, name, nn.Parameter(part, requires_grad=False))
+            return merged
         weight = torch.cat([module.packed for module in modules])
         scale = torch.cat([module.scale for module in modules])
         bias = None if first.bias is None else torch.cat([module.bias for module in modules])

@@ -177,7 +177,8 @@ def build_heads(config, modules):
     return weights
 
 
-def bind_components(path, model, processor, executor, weights, modules, *, capture_graphs=False, decision=None):
+def bind_components(path, model, processor, executor, weights, modules, *, capture_graphs=False, decision=None,
+                    sessions=None):
     _, speech, codec_stream = modules
     cfg = model.config.duplex_config
     from .decision import load_decision
@@ -190,22 +191,36 @@ def bind_components(path, model, processor, executor, weights, modules, *, captu
                                  acoustic_width=cfg["head_outputs"], device=model.get_input_embeddings().weight.device,
                                  executor=executor)
     codec_frames = CodecFrames(codec_stream.CodecStream, weights.codec)
+    sizes = cfg["acoustic"]["batch_sizes"]
+    if sessions is not None:  # Batches larger than the number of sessions would only hold memory.
+        sizes = [size for size, below in zip(sizes, (0, *sizes)) if below < sessions]
     residual = ResidualFrames(weights.talker.residual_predictor, speech.GROUPS, capture=capture_graphs)
     return DuplexComponents(heads, weights.talker, weights.codec, codec_frames,
-                            residual, sampling, executor, executor.state_executor(heads.states, sizes=cfg["acoustic"]["batch_sizes"]), decision)
+                            residual, sampling, executor, executor.state_executor(heads.states, sizes=sizes), decision)
 
 
-def load_components(path, model, processor, executor, *, decision=None):
-    """Attach speech components to resident Thinker weights."""
+def load_components(path, model, processor, executor, *, decision=None, kernels=None, sessions=None):
+    """Attach speech components to resident Thinker weights. `kernels` runs speech on the CUDA kernels."""
     def load():
         modules = release_modules(path)
         weights = build_heads(model.config, modules)
         stored = load_file(Path(path) / "model-duplex.safetensors")
         weights.load_state_dict(stored, strict=True, assign=True)
         reference = model.get_input_embeddings().weight
+        if kernels is not None:
+            from ._cuda_decoder import place_projections
+
+            weights.talker.to(dtype=reference.dtype)
+            for backbone in (weights.talker.backbone, weights.talker.residual_predictor.backbone):
+                place_projections(backbone, reference.device)
         weights.eval().to(device=reference.device)
         weights.talker.to(dtype=reference.dtype)
         weights.codec.to(dtype=reference.dtype)
-        return bind_components(path, model, processor, executor, weights, modules, decision=decision)
+        if kernels is not None:
+            from ._cuda_decoder import bind_speech_backbones
+
+            bind_speech_backbones(weights.talker, kernels, model.config.talker_config)
+        return bind_components(path, model, processor, executor, weights, modules,
+                               capture_graphs=kernels is not None, decision=decision, sessions=sessions)
 
     return executor.run("load_duplex_components", load)

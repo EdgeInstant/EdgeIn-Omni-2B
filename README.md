@@ -66,10 +66,10 @@ All 72 results are in the [evaluation document](docs/release/evaluation.md).
 
 | Model | Use | Size | Memory | Download |
 |:--|:--|--:|--:|:--|
-| **EdgeIn-Omni-2B** | All features, including Transformers and vLLM | 6.9 GB | 7.5 GB | [Hugging Face](https://huggingface.co/EdgeInstant/EdgeIn-Omni-2B) · [ModelScope](https://modelscope.cn/models/EdgeInstant/EdgeIn-Omni-2B) |
-| **EdgeIn-Omni-2B-INT8** | Voice conversation with less memory, using the bundled runtime | 3.5 GB | 5.7 GB | [Hugging Face](https://huggingface.co/EdgeInstant/EdgeIn-Omni-2B-INT8) · [ModelScope](https://modelscope.cn/models/EdgeInstant/EdgeIn-Omni-2B-INT8) |
+| **EdgeIn-Omni-2B** | All features, including Transformers and vLLM | 6.9 GB | 7.1 GB | [Hugging Face](https://huggingface.co/EdgeInstant/EdgeIn-Omni-2B) · [ModelScope](https://modelscope.cn/models/EdgeInstant/EdgeIn-Omni-2B) |
+| **EdgeIn-Omni-2B-INT8** | Voice conversation with less memory, using the bundled runtime | 3.5 GB | 5.1 GB | [Hugging Face](https://huggingface.co/EdgeInstant/EdgeIn-Omni-2B-INT8) · [ModelScope](https://modelscope.cn/models/EdgeInstant/EdgeIn-Omni-2B-INT8) |
 
-Both have 3.0B parameters in total, including 0.4B for speech generation. The INT8 version runs only in the bundled runtime and does not support Transformers or vLLM.
+Both have 3.0B parameters in total, including 0.4B for speech generation. GPU memory is measured during one voice conversation. Long conversations with the camera on peak at 7.6 GB and 5.8 GB. If an 8 GB card also drives a display, use the INT8 version. The INT8 version runs only in the bundled runtime and does not support Transformers or vLLM.
 
 ## Quick start
 

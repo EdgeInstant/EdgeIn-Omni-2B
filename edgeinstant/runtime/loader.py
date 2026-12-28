@@ -104,10 +104,10 @@ class Runtime:
         decision = self.components.decision
         detector = self.components.detector(timing, self.settings)
         frame = np.zeros(timing.frame_samples, dtype=np.float32)
-        stopped = detector.feed(frame, False)
-        playing = detector.feed(frame, True)
         window = self.components.heads.state_features(detector.ring.state_window(), timing)
         self.components.state_executor.warmup(window, tuple(detector.flags))
+        stopped = detector.feed(frame, False)
+        playing = detector.feed(frame, True)
         self.components.executor.run("residual_warmup", self.components.residual_frames.warmup)
         self.components.executor.run("codec_warmup", self.components.codec_frames.warmup)
         if self.camera is not None:
@@ -129,6 +129,8 @@ class Runtime:
 
 
 CPU_FALLBACK = "CUDA unavailable. Using CPU. Real-time audio may be slow."
+KERNEL_FALLBACK = ("The CUDA kernels could not be compiled, so speech runs several times slower and may not keep up with "
+                   "playback. Install a C++ compiler and the CUDA Toolkit.")
 
 
 DECISION_KEYS = frozenset({"architecture", "weights", "trigger", "minimum_answer", "playback_trigger"})
@@ -155,11 +157,27 @@ def default_device():
     return "cuda:0" if torch.cuda.is_available() else "cpu"
 
 
+def bf16_kernels(device, dtype, kernel_cache=None):
+    """The CUDA kernels for BF16 weights, or None where they do not apply or cannot be compiled."""
+    device = torch.device(device)
+    if device.type != "cuda" or dtype != torch.bfloat16:
+        return None
+    from ._cuda_kernels import load_kernels
+
+    try:
+        return load_kernels(device, kernel_cache)
+    except (RuntimeError, OSError, ImportError) as error:
+        reason = str(error).strip().splitlines()[-1] if str(error).strip() else type(error).__name__
+        warnings.warn(f"{KERNEL_FALLBACK} ({reason[:200]})", RuntimeWarning, stacklevel=3)
+        return None
+
+
 def load(path, device=None, *, decision=None, dtype=torch.bfloat16, kernel_cache=None, max_length=None,
-         progress=None):
+         progress=None, sessions=None):
     """Load a release and warm the configured action policy. `device` defaults to CUDA when available.
 
-    `progress`, if given, is called with a short description before each loading step.
+    `progress`, if given, is called with a short description before each loading step. `sessions` is the number of
+    conversations that will run at the same time. Setting it saves GPU memory when that number is small.
     """
     progress = progress or (lambda step: None)
     path = Path(path)
@@ -175,15 +193,31 @@ def load(path, device=None, *, decision=None, dtype=torch.bfloat16, kernel_cache
         progress(f"Loading the INT8 model, decision head, Talker and codec on {device}")
         model, make_backend, processor, components = load_packed_bundle(
             path, device=device, kernel_cache=kernel_cache, max_length=max_length, decision=decision,
+            sessions=sessions,
         )
     else:
         progress(f"Loading the model on {device}")
-        model, processor, executor = load_release(path, device=device, dtype=dtype)
+        kernels = bf16_kernels(device, dtype, kernel_cache)
+        place = None
+        if kernels is not None:
+            from ._cuda_decoder import place_model as place
+        model, processor, executor = load_release(path, device=device, dtype=dtype, place=place)
         progress("Loading the decision head, Talker and codec")
-        components = load_components(path, model, processor, executor, decision=decision)
+        components = load_components(path, model, processor, executor, decision=decision, kernels=kernels,
+                                     sessions=sessions)
+        if kernels is None:
+            def make_backend():
+                return HFBackend(model, executor)
+        else:
+            from ._cuda_decoder import CudaDecoder
+            from .quantized import CudaBackend
 
-        def make_backend():
-            return HFBackend(model, executor)
+            decoder = executor.run("bind_thinker", lambda: CudaDecoder(
+                model.thinker.model.language_model, kernels, gated=True,
+                capacity=model.config.duplex_config["limits"]["context_tokens"]))
+
+            def make_backend():
+                return CudaBackend(model, executor, decoder)
 
     duplex = model.config.duplex_config
     limits = duplex["limits"]
@@ -194,5 +228,8 @@ def load(path, device=None, *, decision=None, dtype=torch.bfloat16, kernel_cache
     camera = CameraSettings(**duplex["camera"]) if "camera" in duplex else None
     runtime = Runtime(model, processor, make_backend, components, timing, RuntimeSettings(**duplex["runtime"]), context, camera)
     progress("Warming up")
+    release = torch.cuda.empty_cache if torch.device(device).type == "cuda" else lambda: None
+    release()  # Return what loading left behind before the warmup takes its share.
     runtime.warmup()
+    release()
     return runtime

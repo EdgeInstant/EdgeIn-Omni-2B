@@ -23,8 +23,11 @@ from .cuda_execution import cuda_executor
 from .execution import ModelExecutor
 
 
-def load_release(path, *, device="cpu", dtype=torch.bfloat16):
-    """Load the local duplex release's Thinker tensors using the public HF classes."""
+def load_release(path, *, device="cpu", dtype=torch.bfloat16, place=None):
+    """Load the local duplex release's Thinker tensors using the public HF classes.
+
+    `place(model, device)` moves a model loaded on the host to the device, in place of a direct load.
+    """
     path = Path(path)
     device = torch.device(device)
     executor = cuda_executor(device) if device.type == "cuda" else ModelExecutor()
@@ -34,8 +37,10 @@ def load_release(path, *, device="cpu", dtype=torch.bfloat16):
         local = {"local_files_only": True}
         model = EdgeInstantForConditionalGeneration.from_pretrained(
             path, config=config, dtype=dtype, attn_implementation="sdpa",
-            device_map={"": str(device)}, **local,
+            device_map={"": "cpu" if place else str(device)}, **local,
         ).eval()
+        if place:
+            model = place(model, device)
         processor = EdgeInstantProcessor.from_pretrained(path, **local)
         return model, processor
 

@@ -78,7 +78,8 @@ class ServerStartup(TestCase):
                 self.assertIsNone(run.call_args.kwargs["print"])  # The CLI prints its own start and Ready lines.
 
     def test_cli_prints_loading_steps_and_a_ready_line(self):
-        def fake_load(path, device, progress):
+        def fake_load(path, device, progress, sessions):
+            self.assertEqual(sessions, 1)
             progress("Loading the model on cpu")
             return "runtime"
 
