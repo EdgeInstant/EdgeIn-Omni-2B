@@ -6,7 +6,7 @@ Start the [local server](../../README.md#quick-start) and wait for `GET /readyz`
 
 The server holds one conversation at a time by default. Pass `--channels` to accept more.
 
-**Testing interruptions.** While the assistant is speaking, the model listens only to the microphone. It has no speaker reference signal and does no echo cancellation. Use headphones or enable echo cancellation on the device or in the browser when using speakers. The demo requests `echoCancellation: true` in `getUserMedia`. Test with your own voice or a recording of a person speaking. The model can treat its own synthesized voice as echo and keep talking.
+**Testing interruptions.** While the assistant is speaking, the model listens only to the microphone. It has no speaker reference signal and does no echo cancellation. With headphones, keep sending the microphone. Through speakers, send silence while a reply plays and for half a second after it, as the demo's **Microphone · speakers** button does, or cancel the echo before sending; otherwise the model hears its own voice and answers it. Test with your own voice or a recording of a person speaking. The model can treat its own synthesized voice as echo and keep talking.
 
 ## Try the OpenAI Python Realtime client
 

@@ -84,7 +84,7 @@ hf download EdgeInstant/EdgeIn-Omni-2B --local-dir EdgeIn-Omni-2B
 edgeinstant-server --bundle ./EdgeIn-Omni-2B
 ```
 
-Open <http://127.0.0.1:18611>, connect and enable the microphone. Use headphones so that the microphone does not pick up the model's own voice. The first start compiles CUDA kernels and takes about two minutes.
+Open <http://127.0.0.1:18611>, connect and pick a microphone button. With headphones you can interrupt the model at any time. Through speakers, the page stops listening while the model talks, and **Interrupt** cuts it off. The first start compiles CUDA kernels and takes about two minutes.
 
 ### Transformers
 

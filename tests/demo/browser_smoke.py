@@ -81,7 +81,7 @@ def browser(url, screenshot=None, *, mic=True, check_schedule=False):
 
     raw = BytesIO()
     Image.new("RGB", (160, 112), "#ed1010").save(raw, format="PNG")
-    errors, received = [], []
+    errors, received, sent = [], [], []
     scheduling = None
     with sync_playwright() as playwright:
         chromium = playwright.chromium.launch(args=["--no-sandbox", "--use-fake-device-for-media-stream",
@@ -104,6 +104,7 @@ def browser(url, screenshot=None, *, mic=True, check_schedule=False):
                 if isinstance(payload, str):
                     received.append(json.loads(payload))
             ws.on("framereceived", packet)
+            ws.on("framesent", lambda payload: isinstance(payload, bytes) and sent.append(payload))
 
         page.on("websocket", websocket)
         page.goto(url, wait_until="networkidle")
@@ -143,6 +144,18 @@ def browser(url, screenshot=None, *, mic=True, check_schedule=False):
             expect(page.locator("#mic")).to_have_text("关闭麦克风", timeout=10000)
             page.wait_for_timeout(1100)
             page.locator("#mic").click()
+            # Through speakers the page sends silence while a reply plays, then the microphone again.
+            sent.clear()
+            page.locator("#speaker").click()
+            page.wait_for_timeout(500)
+            page.locator("#text").fill("Once more.")
+            page.locator("#conversation").dispatch_event("drop", {"dataTransfer": transfer})
+            page.locator("#send").click()
+            page.wait_for_timeout(3000)
+            page.locator("#mic").click()
+            # The fake device beeps every 160 ms; the reply and its half-second echo last longer than any gap in that.
+            heard = "".join("1" if any(frame) else "0" for frame in sent)
+            assert "0" * 8 in heard and heard.rindex("1") > heard.index("0" * 8), heard
         page.locator("#camera").click()
         if screenshot:
             page.screenshot(path=str(screenshot))

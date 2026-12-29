@@ -23,6 +23,8 @@ function addEntry(role) {
   return {caption, content};
 }
 
+const ECHO_TAIL = .5;  // seconds the room and the audio path keep carrying a sound after it was played
+
 class Playback {
   constructor() {
     this.chunks = [];
@@ -31,6 +33,7 @@ class Playback {
     this.item = null;
     this.stopped = null;  // turn whose late chunks must not play
     this.backchannel = null;
+    this.quiet = 0;
   }
   clock() {
     const output = ctx.getOutputTimestamp?.();
@@ -83,6 +86,11 @@ class Playback {
     return this.chunks.some(c => c.at <= now && now < c.until) ||
       (this.backchannel && this.backchannel.at <= now && now < this.backchannel.until) || false;
   }
+  echoing() {
+    const now = this.clock();
+    return now < this.quiet ||
+      [...this.chunks, this.backchannel].some(sound => sound && sound.at <= now && now < sound.until + ECHO_TAIL);
+  }
   played(now) {
     let offset = 0;
     for (const {at, event, until} of this.chunks) {
@@ -96,6 +104,7 @@ class Playback {
     if (this.turn !== event.turn) return;
     this.stopped = event.turn;
     const cutoff = ctx.currentTime;
+    this.quiet = cutoff + ECHO_TAIL;
     for (const item of this.chunks) {
       if (item.until > cutoff) item.source.stop(cutoff);
     }
@@ -136,7 +145,7 @@ function receive(event) {
   }
   if (data.type === "session.created" || data.type === "session.updated") {
     status(el("clock").checked ? "tryClock" : "connected", sessionInfo.channels);
-    for (const id of ["mic", "camera", "text", "image", "send"]) el(id).disabled = false;
+    for (const id of ["mic", "speaker", "camera", "text", "image", "send"]) el(id).disabled = false;
   } else if (data.type === "response.function_call_arguments.done") {
     if (data.name !== clockTool.function.name || !el("clock").checked) return;
     const output = new Date().toLocaleString(document.documentElement.lang);
@@ -189,6 +198,7 @@ function micOff() {
   micNode?.disconnect();
   micStream = micNode = null;
   label(el("mic"), "micOn");
+  el("speaker").hidden = false;
 }
 
 function cameraOff() {
@@ -224,7 +234,7 @@ el("connect").onclick = async () => {
       void ctx.close();
       entries.clear();
       activeTurn = sentText = lastSpeech = sessionInfo = null;
-      for (const id of ["mic", "camera", "text", "image", "send", "stop"]) el(id).disabled = true;
+      for (const id of ["mic", "speaker", "camera", "text", "image", "send", "stop"]) el(id).disabled = true;
       el("clock").disabled = false;
       label(el("connect"), "connect");
       el("connect").disabled = false;
@@ -238,8 +248,8 @@ el("connect").onclick = async () => {
   }
 };
 
-el("mic").onclick = async () => {
-  if (micStream) { micOff(); return; }
+async function micOn(speakers) {
+  // Through speakers the microphone would hear the reply and answer it, so it is silent while a reply plays.
   try {
     await ctx.audioWorklet.addModule("/mic.js");
     micStream = await navigator.mediaDevices.getUserMedia({
@@ -258,15 +268,23 @@ el("mic").onclick = async () => {
         socket.close(1000);
         return;
       }
+      if (speakers && player.echoing()) {
+        socket.send(new ArrayBuffer(data.pcm.byteLength));
+        return;
+      }
       if (data.rms > limits.speech_rms) lastSpeech = performance.now();
       socket.send(data.pcm);
     };
     label(el("mic"), "micOff");
+    el("speaker").hidden = true;
   } catch (error) {
     micOff();
     status("micError", error.message);
   }
-};
+}
+
+el("mic").onclick = () => micStream ? micOff() : micOn(false);
+el("speaker").onclick = () => micOn(true);
 
 function attach(file) {
   if (!sessionInfo) return;

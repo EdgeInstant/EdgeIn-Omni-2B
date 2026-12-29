@@ -85,7 +85,7 @@ modelscope download --model EdgeInstant/EdgeIn-Omni-2B --local_dir EdgeIn-Omni-2
 edgeinstant-server --bundle ./EdgeIn-Omni-2B
 ```
 
-服务启动后，打开 <http://127.0.0.1:18611>，点击连接并开启麦克风。建议佩戴耳机，以免麦克风收到模型自己的声音。首次启动需要编译 CUDA 内核，约两分钟。
+服务启动后，打开 <http://127.0.0.1:18611>，点击连接，再选麦克风：戴耳机可以随时开口打断；用外放时，模型说话期间网页不收音，想打断就点“打断回复”。首次启动需要编译 CUDA 内核，约两分钟。
 
 ### Transformers
 
